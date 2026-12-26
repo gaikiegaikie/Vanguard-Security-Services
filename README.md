@@ -6,7 +6,7 @@
 
 Hire up to eight guards through your in-game smartphone. Manage seven-day contracts, command your team and coordinate SUV escorts.
 
-Based on [Persistent Bodyguard v1.2.0](https://github.com/affifuddin-hazam/persistent-bodyguard/tree/v1.2.0) by Apiz Pudin. UPSTREAM.md describes the original mod.
+VSS is a modified edition of Persistent Bodyguard v1.2.0. See [UPSTREAM.md](UPSTREAM.md) for the original copyright notice and [NOTICE.txt](NOTICE.txt) for third-party licenses.
 
 ## Update manually
 

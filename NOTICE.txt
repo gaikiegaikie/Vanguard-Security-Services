@@ -1,5 +1,5 @@
 Vanguard Security Services V1.0 by Gaikie
-Modified edition of Persistent Bodyguard by Apiz Pudin
+Modified edition of Persistent Bodyguard. See UPSTREAM.md for the original copyright notice.
 
 Persistent Bodyguard includes behaviour adapted from Kerosene (bodyguard watchdog, combat settings, the game's
 weapon-set and ped handling). Kerosene's license follows.
