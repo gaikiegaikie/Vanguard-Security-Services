@@ -199,8 +199,7 @@ pub fn banner(hook: &Hook, art: &mut Art, since: Option<Instant>) {
     pen.rect(38.*s,48.*s,310.*s,60.*s,0x0B1725EC);
     pen.rect(38.*s,48.*s,3.*s,60.*s,0xF8B634FF);
     pen.text("VANGUARD SECURITY SERVICES",54.*s,66.*s,17.*s,TEXT,0);
-    let key=crate::keys::label(crate::keys::get().menu);
-    pen.text(&format!("Phone  /  Contacts     or     {key}"),54.*s,90.*s,14.*s,0x70E2C2FF,0);
+    pen.text("Phone  /  VSS or Contacts",54.*s,90.*s,14.*s,0x70E2C2FF,0);
 }
 
 include!("security_ui.rs");

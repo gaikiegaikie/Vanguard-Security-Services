@@ -1,5 +1,14 @@
 # Changelog
 
+## Vanguard Security Services V1.0 by Gaikie (revive and input update)
+
+- Open the service app through the smartphone. The old menu key is ignored, including existing INI overrides.
+- Removed the inherited vehicle and driver command prompts and passenger-entry override. Vehicle occupants are excluded from mark and takedown actions.
+- The VSS Command Wheel and automatic convoy remain available.
+- Keep downed guards stationary on foot. Release the patient and clear the game injury state after player or teammate aid. Check posture before resuming orders.
+- Keep the same patient selected during manual aid and allow small animation movements and brief input gaps.
+
+
 ## Vanguard Security Services V1.0 by Gaikie
 
 - Standard costs $3,500 per guard, Tactical costs $6,000 and Elite costs $10,000. A full team costs $28,000, $48,000 or $80,000 respectively. The hire screen shows the per-guard rate and the total.

@@ -413,6 +413,7 @@ struct Guard {
     next_gear: Option<Instant>,
     muzzle: bool,
     medical: bool,
+    anchored: bool,
     rising: Option<Rising>,
 
     recovery: RecoveryClock,
@@ -539,6 +540,7 @@ impl Guard {
             next_gear: None,
             muzzle: false,
             medical: false,
+            anchored: false,
             rising: None,
             recovery: RecoveryClock::default(),
             ped,

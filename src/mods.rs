@@ -110,8 +110,15 @@ pub unsafe fn start(base: usize) -> bool {
     true
 }
 
-/// Natives the mod starts without (the interaction probe's).
-const OPTIONAL: [&str; 72] = [
+/// Optional native calls, guarded at their point of use.
+const OPTIONAL: [&str; 79] = [
+    "FREEZE_ENTITY_POSITION",
+    "DISABLE_PED_INJURED_ON_GROUND_BEHAVIOUR",
+    "REVIVE_INJURED_PED",
+    "UNBLOCK_PED_GETUP",
+    "IS_PED_LYING_DOWN",
+    "IS_PED_IN_WRITHE",
+    "IS_PED_RAGDOLL",
     "MAX_PASSENGERS",
     "GET_MELEE_TARGET_FOR_PED",
     "IS_PED_IN_MELEE_COMBAT",
@@ -271,17 +278,6 @@ pub fn on_unload() {
 
 /// The game "Press" prompts up now (taken back on a reload).
 static PRESS_IDS: Mutex<Vec<i32>> = Mutex::new(Vec::new());
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Page {
-    Car,
-    Driver,
-}
-#[derive(Clone, Copy, Debug)]
-enum Act {
-    Car(people::CarOrder),
-    Driver(people::DriverOrder),
-}
 
 /// Put there by the game for a job, not a street person: population type 5 or more (2026-12-17: a dive bar's bartender
 /// read 5, a street person 4; 6 and 7 are permanent and mission ones), or a mission entity. Their menu may hold a
@@ -484,7 +480,6 @@ struct Mods {
     screen: Screen,
     scope: usize,
     home_row: usize,
-    vehicle_labels: Vec<String>,
     /// The menu's keys were down last frame (a press is acted on once).
     input: crate::menu_input::Input,
     /// The last person the aim menu was on (for the log).
@@ -516,23 +511,6 @@ struct Mods {
     their_tick: u32,
     /// The game "Press" prompts for someone whose aim menu takes no line of ours: (them, MARK, TAKEDOWN, marked).
     press_on: Option<(Guid, i32, i32, bool)>,
-    /// The game's list menu, and the guard and page of the LOADOUT list in it.
-    loadout: Option<(Guid, Page, Vec<Act>)>,
-    /// The ORDERS prompt on a car you aim at, and the DRIVER prompt while a guard drives you: (car or 0, handle).
-    car_prompt: Option<(Guid, i32)>,
-    /// When a car was last aimed at (the ORDERS prompt is kept 1 s past it: v2, it was made again each time the
-    /// lock-on jumped between a car and its driver, too quick to press).
-    car_seen: Option<Instant>,
-    /// F down last frame (passenger_entry).
-    enter_key: bool,
-    /// The car of the person the game's aim menu is on, if they sit in one.
-    aim_person_car: Option<Guid>,
-    npc_focus: bool,
-    guard_focus: bool,
-    driver_prompt: Option<i32>,
-    /// The next page to open, and in how many ticks (v2, 2026-12-21: a page opened on the tick the last one closed
-    /// showed the last list's rows, the weapons, instead of its own).
-    next_page: Option<(Guid, Page, u32)>,
     guards: people::Guards,
 }
 
@@ -540,7 +518,7 @@ impl Mods {
     /// MARK as a line of the game's own aim menu (2026-12-17 test v2): as the game's script gives a bartender TIP
     /// (spy log): an interaction group on the person (definition 0x40D33625), its two options (0x63364687, then
     /// 0xC4308FF9, the one given words), included. Taken back when you aim elsewhere. True on the frame it was pressed.
-    /// `first`: the F line's words (MARK, UNMARK, or ORDERS for someone in a car: 2026-12-21).
+    /// The on-foot focus label (MARK or UNMARK).
     fn mark_line(&mut self, on: Option<Guid>, first: &'static str) -> (bool, bool) {
         if !natives::has(natives::REGISTER_INTERACTION_GROUP)
             || !natives::has(natives::ADD_INTERACTION_OPTION)
@@ -802,222 +780,6 @@ impl Mods {
         (mark, takedown, m != 0 || t != 0)
     }
 
-    /// ORDERS (2026-12-21): aiming at a car with guards along, the game's "Press" prompt; pressed, the car's list.
-    /// DRIVER: while a guard drives you, the same kind of prompt; pressed, its list.
-    fn car_prompts(&mut self, ped: Guid, aiming: bool, lock: Option<Guid>, hit: Option<Guid>) {
-        let listing = menu_box().is_some()
-            || self.guards.in_action()
-            || self.next_page.is_some()
-            || native!(natives::IS_PED_ARMED, ped, 4i32);
-        // The car you aim at (not yours).
-        let npc_focus = self.guard_focus || (!crate::keys::get().npc_prompts && self.npc_focus);
-        let aimed = (!listing
-            && !npc_focus
-            && self.guards.any()
-            && natives::has(natives::IS_ENTITY_A_VEHICLE)
-            && aiming)
-            .then(|| {
-                hit.filter(|e| native!(natives::IS_ENTITY_A_VEHICLE, *e))
-                    .or(lock)
-                    .or(hit)
-            })
-            .flatten()
-            .filter(|e| !self.guards.protected(*e))
-            // v2: the lock-on takes the driver of a car with someone in it: their car then.
-            .map(|e| {
-                let is_ped: bool = native!(natives::IS_ENTITY_A_PED, e);
-                if is_ped {
-                    let theirs: Guid = native!(natives::GET_VEHICLE_PED_IS_IN, e, false);
-                    theirs.some().unwrap_or(e)
-                } else {
-                    e
-                }
-            })
-            .filter(|e| {
-                let is_car: bool = native!(natives::IS_ENTITY_A_VEHICLE, *e);
-                is_car
-            })
-            .filter(|e| {
-                let mine: Guid = native!(natives::GET_VEHICLE_PED_IS_IN, ped, false);
-                mine != *e
-            })
-            // Someone the aim menu is on sits in it: their lines have ORDERS (or GET OUT).
-            .filter(|e| self.aim_person_car != Some(*e));
-        let now = Instant::now();
-        if aimed.is_some() {
-            self.car_seen = Some(now);
-        }
-        let lost = self
-            .car_seen
-            .is_none_or(|t| now - t > std::time::Duration::from_millis(1000));
-        if let Some((_, h)) = self.car_prompt
-            && (lost || listing || npc_focus)
-        {
-            prompts::hide(h);
-            self.car_prompt = None;
-        }
-        // Another car aimed at: the same prompt, on it.
-        if let (Some(car), Some((old, h))) = (aimed, self.car_prompt)
-            && car != old
-        {
-            self.car_prompt = Some((car, h));
-        }
-        if let Some(car) = aimed.or(self.car_prompt.map(|(c, _)| c)) {
-            match self.car_prompt {
-                None if aimed.is_some() => {
-                    if let Some(h) = prompts::show("ORDERS", prompts::CONTEXT_Y) {
-                        self.car_prompt = Some((car, h));
-                        tracing::info!("persistent bodyguards: ORDERS shown on a car");
-                    }
-                }
-                Some((_, h)) if prompts::pressed(h) => {
-                    prompts::hide(h);
-                    self.car_prompt = None;
-                    self.next_page = Some((car, Page::Car, 0));
-                }
-                _ => {}
-            }
-        }
-        // DRIVER while a guard drives you.
-        let driven = !self.guard_focus && !listing && self.guards.driving_you(ped);
-        match (self.driver_prompt, driven) {
-            (Some(h), false) => {
-                prompts::hide(h);
-                self.driver_prompt = None;
-            }
-            (None, true) => self.driver_prompt = prompts::show("DRIVER", prompts::CONTEXT_Y),
-            (Some(h), true) if prompts::pressed(h) => {
-                prompts::hide(h);
-                self.driver_prompt = None;
-                self.next_page = Some((ped, Page::Driver, 0));
-            }
-            _ => {}
-        }
-        let ids: Vec<i32> = self
-            .car_prompt
-            .map(|(_, h)| h)
-            .into_iter()
-            .chain(self.driver_prompt)
-            .collect();
-        let mut kept = PRESS_IDS.lock().unwrap_or_else(|e| e.into_inner());
-        kept.retain(|h| !ids.contains(h));
-        kept.extend(ids);
-    }
-
-    /// DRIVE ME (2026-12-21): with a guard at the wheel waiting for you, F near that car walks you to a passenger
-    /// door. The game's own entry (also F) went for the nearest door: the driver's, and it pulled the guard out.
-    fn passenger_entry(&mut self, ped: Guid) {
-        let Some(car) = self.guards.waiting_for_you(ped) else {
-            self.enter_key = false;
-            return;
-        };
-        let enter = people::joaat("INPUT_ENTER");
-        let game_press: bool = native!(natives::IS_CONTROL_JUST_PRESSED, 0i32, enter);
-        let f = key_down(0x46);
-        let pressed = game_press || (f && !self.enter_key);
-        self.enter_key = f;
-        // The game's own entry off near that car, every frame.
-        let () = native!(natives::DISABLE_CONTROL_ACTION, 0i32, enter, false);
-        if pressed {
-            // The driver back in your group first: a stranger at the wheel fought you getting in (2026-12-21).
-            self.guards.rejoin_driver(ped);
-            let Some(seat) = people::passenger_seat(car) else {
-                say("No passenger seat free");
-                return;
-            };
-            let () = native!(
-                natives::TASK_ENTER_VEHICLE,
-                ped,
-                car,
-                10000i32,
-                seat,
-                1.0f32,
-                0i32
-            );
-            tracing::info!(
-                seat,
-                game_press,
-                "persistent bodyguards: car order: you to a passenger door"
-            );
-        }
-    }
-
-    /// Opens `page` of guard `ped`'s LOADOUT list in the game's list menu (or the ORDERS of car `ped`, or DRIVER).
-    fn open_loadout(&mut self, ped: Guid, page: Page) {
-        let (rows, at) = match page {
-            // The follow car (2026-12-21): already your guard's, so GET OUT and the drive only.
-            Page::Car if self.guards.is_follow_car(ped) => (
-                vec![
-                    (
-                        if self.guards.follow_on_bike() {
-                            "GET OFF"
-                        } else {
-                            "GET OUT"
-                        }
-                        .to_owned(),
-                        Act::Car(people::CarOrder::Release),
-                    ),
-                    (
-                        "DRIVE ME TO THE WAYPOINT".to_owned(),
-                        Act::Car(people::CarOrder::DriveMe),
-                    ),
-                ],
-                0,
-            ),
-            Page::Car => (
-                vec![
-                    (
-                        "DRIVE ME TO THE WAYPOINT".to_owned(),
-                        Act::Car(people::CarOrder::DriveMe),
-                    ),
-                    (
-                        "FOLLOW ME IN THIS CAR".to_owned(),
-                        Act::Car(people::CarOrder::Follow),
-                    ),
-                ],
-                0,
-            ),
-            Page::Driver => {
-                let stop = if self.guards.driver_stopped() {
-                    ("GO ON".to_owned(), Act::Driver(people::DriverOrder::Go))
-                } else {
-                    ("STOP".to_owned(), Act::Driver(people::DriverOrder::Stop))
-                };
-                (
-                    vec![
-                        (
-                            "FASTER".to_owned(),
-                            Act::Driver(people::DriverOrder::Faster),
-                        ),
-                        (
-                            "SLOWER".to_owned(),
-                            Act::Driver(people::DriverOrder::Slower),
-                        ),
-                        stop,
-                        (
-                            "NEW WAYPOINT".to_owned(),
-                            Act::Driver(people::DriverOrder::NewWaypoint),
-                        ),
-                    ],
-                    0,
-                )
-            }
-        };
-        let (words, acts): (Vec<String>, Vec<Act>) = rows.into_iter().unzip();
-        self.vehicle_labels = words;
-        self.loadout = Some((ped, page, acts));
-        self.screen = Screen::Vehicle;
-        *MENU.lock().unwrap_or_else(|e| e.into_inner()) = Some((at, 0));
-    }
-    fn mind_loadout(&mut self) {
-        if let Some((ped, page, _)) = self.next_page.take()
-            && menu_box().is_none()
-            && !self.guards.in_action()
-            && exists(ped)
-        {
-            self.open_loadout(ped, page)
-        }
-    }
     /// Logs the model of each new person the game's aim menu is on (2026-12-17: which model Jason / Lucia have as a
     /// companion), with whether they count as a partner or on your side.
     fn log_new_target(&mut self, ped: Guid) {
@@ -1090,7 +852,7 @@ impl Mods {
         }
     }
 
-    fn guard_aim(&mut self, ped: Guid) -> (bool, Option<Guid>, Option<Guid>) {
+    fn guard_aim(&mut self, ped: Guid) {
         self.log_new_target(ped);
         // SAFETY: a plain key-state query.
         let right_mouse =
@@ -1130,18 +892,6 @@ impl Mods {
         if block_shot {
             self.block_guard_shot(ped);
         }
-        self.guard_focus = focused_guard.is_some();
-        self.npc_focus =
-            !self.guard_focus && target.is_some_and(|t| native!(natives::IS_ENTITY_A_PED, t));
-        // The car of whoever the game's aim menu is on (its lines carry ORDERS / GET OUT; no prompt for that car).
-        self.aim_person_car = target.and_then(|t| {
-            let is_ped: bool = native!(natives::IS_ENTITY_A_PED, t);
-            if !is_ped {
-                return None;
-            }
-            let v: Guid = native!(natives::GET_VEHICLE_PED_IS_IN, t, false);
-            v.some()
-        });
         // Never route civilian lock-on buttons or weapon menus to hired guards.
         if let Some(t) = focused_guard {
             people::block_social(t);
@@ -1149,10 +899,18 @@ impl Mods {
                 let () = native!(natives::DISABLE_CONTROL_ACTION, 0i32, key, true);
             }
         }
-        let target = target.filter(|_| !self.guard_focus);
-        // TAKEDOWN (2026-12-16): someone else you aim at, a bodyguard following you: they take them down.
-        let busy =
-            menu_box().is_some() || self.next_page.is_some() || key_down(usize::from(k.menu));
+        // Only pedestrians on foot can receive NPC actions. A rejected focus
+        // must not trigger the no-target shortcut for all marked NPCs.
+        let no_focus = focused_guard.is_none() && target.is_none();
+        let target = target.filter(|&t| {
+            let is_ped: bool = native!(natives::IS_ENTITY_A_PED, t);
+            if focused_guard.is_some() || !is_ped {
+                return false;
+            }
+            let car: Guid = native!(natives::GET_VEHICLE_PED_IS_IN, t, false);
+            car.some().is_none()
+        });
+        let busy = menu_box().is_some();
         let takedown_down = key_down(usize::from(k.takedown));
         let mark_down = key_down(usize::from(k.mark));
         let mut takedown = false;
@@ -1194,10 +952,6 @@ impl Mods {
         {
             mark = Some(self.guards.is_marked(hit));
             let marked = mark == Some(true);
-            let their_car: Option<Guid> = {
-                let v: Guid = native!(natives::GET_VEHICLE_PED_IS_IN, hit, false);
-                v.some()
-            };
             // Our lines in the aim menu: in the group a game script gave them (a bartender), else the game's "Press"
             // prompts for someone a script made with no lines seen (a mission character), else a group of ours.
             let (line_mark, line_takedown) = if !k.npc_prompts {
@@ -1211,26 +965,9 @@ impl Mods {
                 (m, t)
             } else {
                 self.press_line(None, false);
-                // Someone in a car: ORDERS (its car's list) on F instead of MARK.
-                self.mark_line(
-                    Some(hit),
-                    if their_car.is_some() {
-                        "ORDERS"
-                    } else if marked {
-                        "UNMARK"
-                    } else {
-                        "MARK"
-                    },
-                )
+                self.mark_line(Some(hit), if marked { "UNMARK" } else { "MARK" })
             };
-            if let Some(c) = their_car {
-                if !busy && (line_mark || (!k.npc_prompts && mark_down && !self.mark_key)) {
-                    tracing::info!(
-                        "persistent bodyguards: ORDERS line pressed on someone in a car"
-                    );
-                    self.next_page = Some((c, Page::Car, 0));
-                }
-            } else if !busy && ((mark_down && !self.mark_key) || line_mark) {
+            if !busy && ((mark_down && !self.mark_key) || line_mark) {
                 say(self.guards.mark(hit, ped));
             }
             // The game's TAKEDOWN line: as U on them.
@@ -1248,8 +985,7 @@ impl Mods {
         }
         // TAKEDOWN with nobody aimed at: the guards go after everyone marked.
         if !busy
-            && !self.guard_focus
-            && target.is_none()
+            && no_focus
             && takedown_down
             && !self.takedown_key
             && self.guards.marked_count() > 0
@@ -1284,7 +1020,6 @@ impl Mods {
             None => 0,
         };
         *EXTRA_ROWS.lock().unwrap_or_else(|e| e.into_inner()) = if overlay { extra } else { 0 };
-        (aiming, lock, hit)
     }
 
     /// One frame of Persistent Bodyguard: the bodyguards and their prompts, and its keys (F5 to F8).
@@ -1309,23 +1044,17 @@ impl Mods {
             .medical(ped, now, !phone && !using_wheel && menu_box().is_none());
         self.guards.tick(ped, now);
         self.speech.tick(ped);
-        let (aiming, lock, hit) = self.guard_aim(ped);
+        self.guard_aim(ped);
         if using_wheel {
             self.guards.display(now, false, false);
             return;
         }
-        self.car_prompts(ped, aiming, lock, hit);
-        if !self.guards.in_action() && menu_box().is_none() {
-            self.passenger_entry(ped);
-        }
-        self.mind_loadout();
         if let Some(words) = people::said() {
             say(words);
         }
-        // The menu: its key opens and closes it; up and down pick a row, left and right the guard to hire, choose does
-        // the row, back closes it.
+        // Only the phone bridge can open the service app.
         let k = crate::keys::get();
-        let keys = [k.menu, k.up, k.down, k.left, k.right, k.choose, k.back]
+        let keys = [k.up, k.down, k.left, k.right, k.choose, k.back]
             .map(|vk| key_down(usize::from(vk)));
         let mut open = menu_box();
         let events = self.input.update(keys, open.is_some(), phone);
@@ -1338,10 +1067,10 @@ impl Mods {
                 .bridge
                 .channel()
                 .is_none_or(|c| c.screen.load(std::sync::atomic::Ordering::SeqCst) == 0);
-        if closed || pressed(0) && open.is_some() && !phone {
+        if closed {
             open = None
-        } else if phone || pressed(0) {
-            self.phone_menu = phone;
+        } else if phone {
+            self.phone_menu = true;
             self.screen = Screen::Home;
             open = Some((0, 0));
             sound("open");
@@ -1350,31 +1079,27 @@ impl Mods {
             let n = rows.len();
             if n == 0 {
                 open = None
-            } else if pressed(6) {
-                if matches!(self.screen, Screen::Home | Screen::Vehicle) {
+            } else if pressed(5) {
+                if self.screen == Screen::Home {
                     open = None;
-                    self.loadout = None
                 } else {
                     self.screen = Screen::Home;
                     *at = self.home_row;
                 }
-            } else if pressed(1) || pressed(2) {
-                *at = cycle(*at, n, pressed(2))
+            } else if pressed(0) || pressed(1) {
+                *at = cycle(*at, n, pressed(1))
             } else {
                 *at = (*at).min(n - 1);
                 let a = rows[*at].0;
-                if pressed(3) || pressed(4) || pressed(5) {
-                    let result = self.operate(a, pressed(5), !pressed(3), ped, at);
+                if pressed(2) || pressed(3) || pressed(4) {
+                    let result = self.operate(a, pressed(4), !pressed(2), ped, at);
                     if !matches!(&result,Ok(msg) if msg.is_empty()) {
                         words = Some(result);
-                    }
-                    if matches!(a, Action::Vehicle(_)) && pressed(5) {
-                        open = None;
                     }
                 }
             }
         }
-        if before.is_some() && open.is_some() && (open != before || pressed(5)) {
+        if before.is_some() && open.is_some() && (open != before || pressed(4)) {
             sound("move");
         }
         if open.is_some() || before.is_some() {

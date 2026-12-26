@@ -7,8 +7,6 @@ use std::sync::OnceLock;
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Keys {
     pub npc_prompts: bool,
-    /// Opens and closes the menu (Persistent Bodyguard).
-    pub menu: u8,
     pub up: u8,
     pub down: u8,
     pub left: u8,
@@ -28,7 +26,6 @@ pub(crate) struct Keys {
 
 const DEFAULTS: Keys = Keys {
     npc_prompts: false,
-    menu: 0x72, // F3 (larp has F7, F9 and F10; ViceMenu F4; Kerosene F4, F5, F8, F11, F12; Menyoo F6 and F7)
     up: 0x26,
     down: 0x28,
     left: 0x25,
@@ -46,16 +43,15 @@ const DEFAULTS: Keys = Keys {
 };
 
 /// The ini's names, in the order they are written.
-const NAMES: [&str; 13] =
-    ["menu", "up", "down", "left", "right", "choose", "back", "stay", "follow", "weapon", "post", "takedown", "mark"];
+const NAMES: [&str; 12] =
+    ["up", "down", "left", "right", "choose", "back", "stay", "follow", "weapon", "post", "takedown", "mark"];
 
 impl Keys {
     fn get(&self, i: usize) -> u8 {
-        [self.menu, self.up, self.down, self.left, self.right, self.choose, self.back, self.stay, self.follow, self.weapon, self.post, self.takedown, self.mark][i]
+        [self.up, self.down, self.left, self.right, self.choose, self.back, self.stay, self.follow, self.weapon, self.post, self.takedown, self.mark][i]
     }
     fn set(&mut self, i: usize, vk: u8) {
         let slot = [
-            &mut self.menu,
             &mut self.up,
             &mut self.down,
             &mut self.left,
@@ -177,8 +173,8 @@ fn parse(text: &str) -> Keys {
         }
     }
     // The menu keys only clash with each other while it is open, and the orders only while aiming: each group is
-    // checked by itself (the menu key against everything).
-    let groups: [&[usize]; 2] = [&[0, 1, 2, 3, 4, 5, 6], &[0, 7, 8, 9, 10, 11, 12]];
+    // checked by itself.
+    let groups: [&[usize]; 2] = [&[0, 1, 2, 3, 4, 5], &[6, 7, 8, 9, 10, 11]];
     for group in groups {
         for (a, &i) in group.iter().enumerate() {
             for &j in &group[a + 1..] {
@@ -222,5 +218,15 @@ mod tests {
         let k = parse("NPC_PROMPTS = 1 ; original\nmark = P");
         assert!(k.npc_prompts);
         assert_eq!(k.mark, b'P');
+    }
+}
+
+#[test]
+fn obsolete_menu_key_is_ignored() {
+    assert!(!default_ini().contains("menu ="));
+    for old in ["F3", "F4"] {
+        let keys = parse(&format!("menu = {old}\nup = P"));
+        assert_eq!(keys.up, b'P');
+        assert!((0..NAMES.len()).all(|i| Some(keys.get(i)) != vk_of(old)));
     }
 }

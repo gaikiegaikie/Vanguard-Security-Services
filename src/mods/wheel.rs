@@ -104,7 +104,6 @@ impl Mods {
         let blocked = (w.pad && !crate::menu_input::has_pad())
             || phone
             || menu_box().is_some()
-            || key_down(crate::keys::get().menu as usize)
             || self.guards.count() == 0
             || people::down(me)
             || self

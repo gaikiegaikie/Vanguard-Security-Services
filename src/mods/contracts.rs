@@ -111,6 +111,9 @@ impl Guards {
         if !self.list.iter().any(|g| g.ped == p && g.post.is_none()) {
             return;
         }
+        if let Some(g) = self.list.iter_mut().find(|g| g.ped == p && g.anchored && exists(p)) {
+            anchor_patient(g, false);
+        }
         self.list.retain(|g| g.ped != p);
         set_own(p, None);
         if exists(p) && player() != Some(p) {

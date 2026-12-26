@@ -11,7 +11,6 @@ enum Screen {
     Medical,
     Hud,
     Recovery,
-    Vehicle,
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Action {
@@ -33,7 +32,6 @@ enum Action {
     Opacity,
     Foot,
     Recover,
-    Vehicle(usize),
 }
 fn cycle(i: usize, n: usize, right: bool) -> usize {
     if n == 0 {
@@ -182,12 +180,6 @@ impl Mods {
                 row(Rally, "Regroup all guards", "".into());
                 "RECOVERY"
             }
-            Screen::Vehicle => {
-                for (i, label) in self.vehicle_labels.iter().enumerate() {
-                    row(Vehicle(i), label, "".into())
-                }
-                "VEHICLE ORDERS"
-            }
         };
         (title, rows)
     }
@@ -226,16 +218,6 @@ impl Mods {
             Opacity => p.opacity = cycle(p.opacity, 5, right),
             Foot => p.foot = !p.foot,
             Recover => p.recover = !p.recover,
-            Vehicle(i) if choose => {
-                if let Some((ped, _, acts)) = self.loadout.take()
-                    && exists(ped)
-                {
-                    return Ok(match acts[i] {
-                        Act::Car(order) => self.guards.car_order(ped, order, me),
-                        Act::Driver(order) => self.guards.driver_order(order),
-                    });
-                }
-            }
             _ => (),
         }
         if old != p {

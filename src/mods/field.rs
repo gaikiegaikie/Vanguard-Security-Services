@@ -130,6 +130,7 @@ struct Ops {
     aid: Option<Aid>,
     rescue: Option<Guid>,
     hint: String,
+    last_held: Option<Instant>,
     last_second: Option<Instant>,
     last_impact: Option<Instant>,
     health: Vec<(Guid, i32)>,
@@ -182,11 +183,38 @@ fn cancel_aid(ops: &mut Ops) {
         let () = native!(natives::CLEAR_PED_TASKS, a.helper, false, false);
     }
 }
+// Only freeze a VSS patient on foot, never a passenger or the helper.
+fn anchor_patient(g: &mut Guard, enabled: bool) {
+    let p = g.ped;
+    let on = enabled && vehicle(p).is_none() && natives::has(natives::FREEZE_ENTITY_POSITION);
+    if g.anchored != on {
+        let () = native!(natives::FREEZE_ENTITY_POSITION, p, on);
+        g.anchored = on;
+        tracing::info!(patient=?p, anchored=on, "VSS patient position");
+    }
+}
+fn exit_injury(p: Guid) {
+    if natives::has(natives::DISABLE_PED_INJURED_ON_GROUND_BEHAVIOUR) {
+        let () = native!(natives::DISABLE_PED_INJURED_ON_GROUND_BEHAVIOUR, p, false);
+    }
+    if natives::has(natives::REVIVE_INJURED_PED) {
+        let () = native!(natives::REVIVE_INJURED_PED, p);
+    }
+    if natives::has(natives::UNBLOCK_PED_GETUP) {
+        let () = native!(natives::UNBLOCK_PED_GETUP, p);
+    }
+}
+fn in_aid_range(patient: Vec3, helper: Vec3, manual: bool, started: bool) -> bool {
+    within_reach(patient, helper, manual)
+        || (manual && started && patient.finite() && helper.finite()
+            && (patient.z - helper.z).abs() <= 0.9 && patient.far(helper) <= 1.85)
+}
 const PRONE: u32 = 0xF96C7EA6;
 #[derive(Clone, Copy)]
 enum Rising {
     Exiting(Instant),
     Standing(Instant),
+    Reset(Instant),
 }
 #[derive(PartialEq, Debug)]
 enum RiseStep {
@@ -210,11 +238,19 @@ impl Rising {
                     RiseStep::Wait
                 }
             }
-            Self::Standing(t) => {
-                if now.saturating_duration_since(t).as_millis() >= 650 {
+            Self::Standing(t) | Self::Reset(t) => {
+                let ms = now.saturating_duration_since(t).as_millis();
+                if ms < 650 || (getting_up && ms < 3000) {
+                    RiseStep::Wait
+                } else if prone == Some(false) && !getting_up {
+                    RiseStep::Resume
+                } else if matches!(self, Self::Reset(_)) && ms < 3000 {
+                    RiseStep::Wait
+                } else if matches!(self, Self::Reset(_)) && prone.is_none() && !getting_up {
+                    // Older profiles may have no posture probes. Log this separately.
                     RiseStep::Resume
                 } else {
-                    RiseStep::Wait
+                    RiseStep::Force
                 }
             }
         }
@@ -222,8 +258,16 @@ impl Rising {
 }
 fn stand_after_aid(g: &mut Guard, state: Rising, now: Instant) {
     let p = g.ped;
-    let prone = natives::has(natives::IS_PED_USING_SCENARIO_HASH)
+    let scenario = natives::has(natives::IS_PED_USING_SCENARIO_HASH)
         .then(|| -> bool { native!(natives::IS_PED_USING_SCENARIO_HASH, p, PRONE) });
+    let lying = natives::has(natives::IS_PED_LYING_DOWN)
+        .then(|| -> bool { native!(natives::IS_PED_LYING_DOWN, p) });
+    let writhing = natives::has(natives::IS_PED_IN_WRITHE)
+        && native!(natives::IS_PED_IN_WRITHE, p);
+    let ragdoll = natives::has(natives::IS_PED_RAGDOLL)
+        && native!(natives::IS_PED_RAGDOLL, p);
+    // Ending the scripted pose alone says nothing about the game's injury tasks.
+    let prone = if scenario == Some(true) || writhing || ragdoll { Some(true) } else { lying };
     let getting_up =
         natives::has(natives::IS_PED_GETTING_UP) && native!(natives::IS_PED_GETTING_UP, p);
     let action = state.step(now, prone, getting_up);
@@ -231,15 +275,28 @@ fn stand_after_aid(g: &mut Guard, state: Rising, now: Instant) {
         RiseStep::Wait => (),
         RiseStep::Stand | RiseStep::Force => {
             if action == RiseStep::Force {
+                let hp: i32 = native!(natives::GET_ENTITY_HEALTH, p);
+                exit_injury(p);
                 let () = native!(natives::CLEAR_PED_TASKS_IMMEDIATELY, p, false, false);
+                // Re-seat the same live ped at its own position only after a failed reset.
+                if matches!(state, Rising::Reset(_)) && vehicle(p).is_none() {
+                    let at = coords(p);
+                    let heading: f32 = native!(natives::GET_ENTITY_HEADING, p);
+                    if at.finite() && heading.is_finite() {
+                        super::put(p, at, heading);
+                    }
+                }
+                let () = native!(natives::SET_ENTITY_HEALTH, p, hp, Guid::default(), false, 0i32);
+                g.rising = Some(Rising::Reset(now));
+            } else {
+                g.rising = Some(Rising::Standing(now));
             }
             let () = native!(natives::TASK_STAND_STILL, p, 600i32);
-            g.rising = Some(Rising::Standing(now));
-            tracing::info!(patient=?p,?action, ?prone, getting_up, "VSS post-revive stand");
+            tracing::info!(patient=?p,?action, ?scenario, ?lying, writhing, ragdoll, getting_up, "VSS post-revive stand");
         }
         RiseStep::Resume => {
-            if prone == Some(true) {
-                let () = native!(natives::CLEAR_PED_TASKS_IMMEDIATELY, p, false, false);
+            if prone.is_none() {
+                tracing::warn!(patient=?p, "VSS posture unavailable after reset");
             }
             hold(p);
             block_social(p);
@@ -254,7 +311,7 @@ fn stand_after_aid(g: &mut Guard, state: Rising, now: Instant) {
             g.seat_since = None;
             g.exit_since = None;
             g.enter_told = None;
-            tracing::info!(patient=?p,?prone, "VSS post-revive orders resumed");
+            tracing::info!(patient=?p,?scenario, ?lying, writhing, ragdoll, getting_up, "VSS post-revive orders resumed");
         }
     }
 }
@@ -272,7 +329,12 @@ fn casualty(g: &mut Guard, m: &mut Member) {
     m.health = 1;
     m.armor = 0;
     let () = native!(natives::SET_ENTITY_INVINCIBLE, p, true);
+    if natives::has(natives::DISABLE_PED_INJURED_ON_GROUND_BEHAVIOUR) {
+        let () = native!(natives::DISABLE_PED_INJURED_ON_GROUND_BEHAVIOUR, p, true);
+    }
+    hold(p);
     set_pool(p, FLOOR, m.tier);
+    anchor_patient(g, true);
     pose(p, PRONE, -1);
     tracing::info!(guard=CALLS[m.call],patient=?p,bleed=m.bleed,"VSS casualty");
     super::say(format!("{} down", CALLS[m.call]));
@@ -370,7 +432,11 @@ impl Guards {
     pub(super) fn stop_medical(&mut self) {
         self.ops.rescue = None;
         cancel_aid(&mut self.ops);
-        for g in self.list.iter().filter(|g| g.medical && exists(g.ped)) {
+        for g in self.list.iter_mut().filter(|g| g.medical && exists(g.ped)) {
+            anchor_patient(g, false);
+            if natives::has(natives::DISABLE_PED_INJURED_ON_GROUND_BEHAVIOUR) {
+                let () = native!(natives::DISABLE_PED_INJURED_ON_GROUND_BEHAVIOUR, g.ped, false);
+            }
             let () = native!(natives::SET_ENTITY_INVINCIBLE, g.ped, settings().godmode);
             let () = native!(natives::CLEAR_PED_TASKS, g.ped, false, false);
         }
@@ -475,6 +541,7 @@ impl Guards {
             };
             let raw: i32 = native!(natives::GET_ENTITY_HEALTH, g.ped);
             if raw <= 0 || killed(g.ped) {
+                anchor_patient(g, false);
                 continue;
             }
             if let Some(state) = g.rising {
@@ -504,10 +571,14 @@ impl Guards {
                     continue;
                 }
             }
+            if g.medical {
+                anchor_patient(g, true);
+            }
             if g.medical && elapsed > 0 {
                 m.bleed = m.bleed.saturating_sub(elapsed);
                 self.vitals_dirty = true;
                 if m.bleed == 0 {
+                    anchor_patient(g, false);
                     let () = native!(natives::SET_ENTITY_INVINCIBLE, g.ped, false);
                     let () = native!(
                         natives::SET_ENTITY_HEALTH,
@@ -539,7 +610,11 @@ impl Guards {
             .collect();
         self.ops.rescue = self.ops.rescue.filter(|p| patients.contains(p));
         let here = coords(me);
-        let near = patients
+        // Keep the original patient selected through small animation offsets.
+        let treating = self.ops.aid.filter(|a| a.helper == me && a.start.is_some())
+            .map(|a| a.patient).filter(|p| patients.contains(p)
+                && vehicle(*p).is_none() && in_aid_range(coords(*p), here, true, true));
+        let near = treating.or_else(|| patients
             .iter()
             .copied()
             .filter(|p| within_reach(coords(*p), here, true) && vehicle(*p).is_none())
@@ -547,9 +622,14 @@ impl Guards {
                 coords(*a)
                     .far(coords(me))
                     .total_cmp(&coords(*b).far(coords(me)))
-            });
+            }));
         let nearby = can_use && vehicle(me).is_none() && near.is_some() && !down(me);
-        let held = nearby && (super::key_down(0x45) || crate::menu_input::revive_held());
+        let pressed = super::key_down(0x45) || crate::menu_input::revive_held();
+        if pressed && nearby {
+            self.ops.last_held = Some(now);
+        }
+        let held = nearby && (pressed || (treating.is_some() && self.ops.last_held
+            .is_some_and(|t| now.saturating_duration_since(t) < Duration::from_millis(160))));
         if nearby {
             self.ops.hint = "Hold Y / E to revive".into();
             for k in ["INPUT_ENTER", "INPUT_CONTEXT", "INPUT_CONTEXT_Y"] {
@@ -586,7 +666,7 @@ impl Guards {
                             > Duration::from_secs(20 + cfg.ally as u64)
                 };
             if cancel {
-                tracing::info!(patient=?a.patient,helper=?a.helper,manual,safe,held,started=a.start.is_some(),"VSS aid interrupted");
+                tracing::info!(patient=?a.patient,helper=?a.helper,manual,safe,held,pressed,nearby,same_patient=near==Some(a.patient),started=a.start.is_some(),"VSS aid interrupted");
                 cancel_aid(&mut self.ops);
             }
         }
@@ -672,7 +752,7 @@ impl Guards {
             let patient = coords(a.patient);
             let helper = coords(a.helper);
             let distance = patient.far(helper);
-            if !within_reach(patient, helper, a.helper == me) {
+            if !in_aid_range(patient, helper, a.helper == me, a.start.is_some()) {
                 if a.start.is_some() {
                     tracing::info!(
                         guard = CALLS[m.call],
@@ -703,10 +783,14 @@ impl Guards {
                 m.revive(cfg.revive_percent);
                 tracing::info!(guard=CALLS[m.call],helper_name,distance,health=m.health,revives=m.revives,patient=?m.ped,"VSS aid completed");
                 let p = m.ped;
+                if let Some(g) = self.list.iter_mut().find(|g| g.ped == p) {
+                    anchor_patient(g, false);
+                }
+                let () = native!(natives::SET_PED_KEEP_TASK, p, false);
+                let () = native!(natives::CLEAR_PED_TASKS_IMMEDIATELY, p, false, false);
+                exit_injury(p);
                 restore_stats(p, *m);
                 let () = native!(natives::SET_ENTITY_INVINCIBLE, p, cfg.godmode);
-                let () = native!(natives::SET_PED_KEEP_TASK, p, false);
-                let () = native!(natives::CLEAR_PED_TASKS, p, false, false);
                 if let Some(g) = self.list.iter_mut().find(|g| g.ped == p) {
                     g.rising = Some(Rising::Exiting(now));
                     g.pace = 0;
@@ -729,7 +813,7 @@ fn patient_can_finish_getting_up_before_resuming() {
     assert_eq!(step.step(t + ms(1500), Some(false), true), RiseStep::Wait);
     assert_eq!(step.step(t + ms(1800), Some(false), false), RiseStep::Stand);
     assert_eq!(
-        Rising::Standing(t).step(t + ms(650), None, false),
+        Rising::Standing(t).step(t + ms(650), Some(false), false),
         RiseStep::Resume
     );
 }
@@ -749,6 +833,26 @@ fn prone_or_unknown_pose_has_bounded_exit() {
     );
 }
 
+#[test]
+fn stand_timer_cannot_override_a_grounded_guard() {
+    let t = Instant::now();
+    let later = t + Duration::from_secs(4);
+    for state in [Rising::Standing(t), Rising::Reset(t)] {
+        assert_eq!(state.step(later, Some(true), false), RiseStep::Force);
+        assert_eq!(state.step(later, Some(false), true), RiseStep::Force);
+        assert_eq!(state.step(later, Some(false), false), RiseStep::Resume);
+    }
+    assert_eq!(Rising::Standing(t).step(later, None, false), RiseStep::Force);
+}
+#[test]
+fn aid_tolerance_only_applies_to_active_player_treatment() {
+    let p = Vec3::default();
+    let shifted = Vec3::new(1.7, 0., 0.);
+    assert!(in_aid_range(p, shifted, true, true));
+    assert!(!in_aid_range(p, shifted, true, false));
+    assert!(!in_aid_range(p, shifted, false, true));
+    assert!(!in_aid_range(p, Vec3::new(2., 0., 0.), true, true));
+}
 #[test]
 fn medic_stays_local_and_close() {
     let p = Vec3::default();
