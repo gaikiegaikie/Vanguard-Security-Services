@@ -66,14 +66,19 @@ jobs:
               else:
                   print('::warning::Expected a release tag like V1.1 or v1.2.0')
           try:
-              with urlopen(Request(page, headers={'User-Agent':'VSS-Release-Monitor/1.0'}), timeout=30) as response:
-                  sources.append((extract(response.read().decode('utf-8')), 'GTA6-Mods.fr', page))
-          except (OSError, ValueError) as error:
+              response = subprocess.check_output([
+                  'curl','--fail','--silent','--show-error','--location',
+                  '--proto','=https','--max-time','25','--retry','1',page])
+              sources.append((extract(response.decode('utf-8')), 'GTA6-Mods.fr', page))
+          except (subprocess.CalledProcessError, ValueError) as error:
               print('::warning::GTA6-Mods.fr check failed:', type(error).__name__)
           if not sources:
               raise RuntimeError('No verified release found')
           current, name, link = max(sources, key=lambda item:key(item[0]))
           downloads = '  \n'.join('[Download on '+label+']('+url+')' for v,label,url in sources if key(v)==key(current))
+          mirrors = '[GTA6Modding](' + mirror + ')'
+          if not any(label == 'GTA6-Mods.fr' and key(v)==key(current) for v,label,url in sources):
+              mirrors = '[GTA6-Mods.fr](' + page + ') | ' + mirrors
           print('Verified versions:', sources)
           if os.getenv('PREVIEW') == 'true':
               raise SystemExit(0)
@@ -98,7 +103,7 @@ jobs:
           payload = {'allowed_mentions': {'parse': []}, 'embeds': [{
               'title': 'VSS | Vanguard Security Services V' + current,
               'url': link, 'color': 3078554,
-              'description': downloads + '\n\n[Also on GTA6Modding](' + mirror + ') - mirror may lag behind.'
+              'description': downloads + '\n\nMirror listings (versions may differ)\n' + mirrors
           }]}
           req = Request(webhook+'?wait=true', data=json.dumps(payload).encode(),
                         headers={'Content-Type':'application/json','User-Agent':'VSS-Release-Monitor/1.0'})
