@@ -298,6 +298,38 @@ impl Guards {
             a.cleanup();
         }
     }
+    // Compare the game's whole appearance when available. The model allowlist
+    // remains authoritative even if the runner cannot report appearance.
+    fn spawn_security(&self, model: u64, pos: Vec3, heading: f32) -> Result<Guid, String> {
+        if !crate::menu::GUARDS.iter().any(|&(_, id)| id == model) {
+            return Err("Unsupported guard model".into());
+        }
+        let appearance = |p: Guid| -> Option<u64> {
+            if !natives::has(natives::GET_ENTITY_APPEARANCE_HASH) {
+                return None;
+            }
+            let id: u64 = native!(natives::GET_ENTITY_APPEARANCE_HASH, p);
+            (!matches!(id, 0 | u64::MAX | 0xFFFFFFFF)).then_some(id)
+        };
+        for attempt in 1..=3 {
+            let p = spawn(model, pos, heading)?;
+            if self.is_guard(p) || self.in_transit(p) || player() == Some(p) {
+                return Err("Guard identity mismatch. No charge.".into());
+            }
+            let actual: u64 = native!(natives::GET_ENTITY_MODEL, p);
+            let look = appearance(p);
+            let duplicate = look.is_some() && self.list.iter()
+                .filter(|g| g.dead_at.is_none()).map(|g| g.ped)
+                .chain(self.arrivals.iter().flat_map(|a| a.team.iter().copied()))
+                .any(|other| exists(other) && appearance(other) == look);
+            tracing::info!(?p, model, actual, ?look, duplicate, attempt, "VSS security appearance");
+            if actual == model && !duplicate {
+                return Ok(p);
+            }
+            delete_guard(p);
+        }
+        Err("Distinct guard unavailable. No charge.".into())
+    }
     fn stage_all(&mut self, me: Guid, team: &mut [Member]) -> Result<(), String> {
         let hook = vh::get().ok_or("ViceHook unavailable")?;
         let (my_side, side) = self.sides(me);
@@ -387,7 +419,7 @@ impl Guards {
                 } else {
                     safe_foot(radial(start, 2., i * 2)).unwrap_or(start)
                 };
-                let p = match spawn(m.model, pos, heading) {
+                let p = match self.spawn_security(m.model, pos, heading) {
                     Ok(p) => p,
                     Err(e) if e == "The game didn't make the guard" => {
                         tracing::warn!(index, i, "VSS spawn unresolved, retrying once");
@@ -397,7 +429,7 @@ impl Guards {
                         let retry = boarding_point(me, index * 4 + i + 4)
                             .filter(|p| p.far(pos) > 11.)
                             .ok_or("Guard unavailable. No charge.")?;
-                        spawn(m.model, retry, heading)
+                        self.spawn_security(m.model, retry, heading)
                             .map_err(|_| "Guard unavailable. No charge.")?
                     }
                     Err(e) => return Err(e),

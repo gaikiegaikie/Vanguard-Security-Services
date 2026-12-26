@@ -544,6 +544,26 @@ mod contract_tests {
         assert_eq!(team[1].model, crate::menu::GUARDS[0].1);
     }
     #[test]
+    fn retired_models_keep_their_contracts_and_leave_security_slots_alone() {
+        let old = [0x37E46824DE0001A9u64, 0x05FE32FB3876D61D, 0x40C17C1590B37EBE, 0xE29F89F31D9CFBDA];
+        let mut roster = vec![hired(); 8];
+        for (i, m) in roster.iter_mut().enumerate() {
+            m.model = if i < 4 { old[i] } else { crate::menu::GUARDS[i-4].1 };
+            m.call = i;
+            m.pid = 99;
+        }
+        let team = decode(&encode(&roster));
+        assert_eq!(team.len(), 8);
+        for (i, m) in team.iter().enumerate() {
+            assert_eq!(m.model, crate::menu::GUARDS[(i+4)%8].1);
+            assert!(!old.contains(&m.model));
+            assert_eq!(m.pid, if i < 4 { 0 } else { 99 });
+            assert_eq!((m.call,m.tier,m.until,m.health,m.armor),
+                (i,roster[i].tier,roster[i].until,roster[i].health,roster[i].armor));
+        }
+        assert_eq!(encode(&decode(&encode(&team))), encode(&team));
+    }
+    #[test]
     fn full_legacy_team_has_eight_unique_security_models() {
         let keys = [
             "338c29cb996d7d58",

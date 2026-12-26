@@ -111,7 +111,12 @@ pub unsafe fn start(base: usize) -> bool {
 }
 
 /// Optional native calls, guarded at their point of use.
-const OPTIONAL: [&str; 79] = [
+const OPTIONAL: [&str; 84] = [
+    "GET_ENTITY_APPEARANCE_HASH",
+    "IS_PED_ON_FOOT",
+    "IS_PED_WALKING",
+    "IS_PED_RUNNING",
+    "IS_PED_SPRINTING",
     "FREEZE_ENTITY_POSITION",
     "DISABLE_PED_INJURED_ON_GROUND_BEHAVIOUR",
     "REVIVE_INJURED_PED",

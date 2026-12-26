@@ -136,3 +136,9 @@ The Rust changes are in src/service.rs, src/mods/contracts.rs, src/mods/dispatch
 Model IDs were derived from [Kerosene model names](https://github.com/ACDevkit/Kerosene/blob/main/src/models_default.inc) and its [modelKey implementation](https://github.com/ACDevkit/Kerosene/blob/main/src/util.cpp). Armor and injury reserve use a shared health pool managed in src/mods/contracts.rs. The VSS banner was generated for this project.
 
 Modified edition dated 2026-12-23. Distributed under GPL-3.0-only with corresponding source. See LICENSE, NOTICE.txt and UPSTREAM.md for original attribution and licenses. The included VISE headers from v0.9.7 are MIT-licensed by letilav0, see bridge/LICENSE.
+
+## V1.0 security roster and revive checks
+
+The build marker in EliteSecurity.log is security-movement-3. On the next load, existing corporate and hotel contracts switch to dedicated security models. No contract reset is needed. Each slot uses a different model. VSS retries duplicate appearances when the game reports a usable appearance ID. The game selects faces and clothing, and its appearance ID covers more than the face.
+
+After a revive, give a Follow order and walk away on foot. Search the log for VSS post-revive movement and the callsign. A confirmed=true entry requires at least 0.6 m of horizontal movement across three or more consecutive walking, running or sprinting samples. A confirmed=false entry means that movement was unverified within 15 seconds. A guard who stays in cover, holds position or boards a vehicle can also produce that result.

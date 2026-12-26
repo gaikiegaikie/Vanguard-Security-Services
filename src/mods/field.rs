@@ -256,6 +256,74 @@ impl Rising {
         }
     }
 }
+// Observe normal orders without making a guard abandon cover or a hold command.
+struct MovementCheck {
+    start: Instant,
+    last: Instant,
+    previous: Vec3,
+    meters: f32,
+    samples: u32,
+}
+impl MovementCheck {
+    fn new(now: Instant, at: Vec3) -> Self {
+        Self { start: now, last: now, previous: at, meters: 0., samples: 0 }
+    }
+    fn observe(&mut self, now: Instant, at: Vec3, walking: bool) -> bool {
+        let elapsed = now.saturating_duration_since(self.last).as_secs_f32();
+        let distance = (at.x - self.previous.x).hypot(at.y - self.previous.y);
+        // Reject teleports, vertical pose changes and gaps between samples.
+        if walking && elapsed <= 0.5 && at.finite() && self.previous.finite()
+            && (at.z - self.previous.z).abs() <= 0.85
+            && distance >= 0.035 && distance <= elapsed * 11.0
+        {
+            self.samples += 1;
+            self.meters += distance;
+        } else {
+            self.samples = 0;
+            self.meters = 0.;
+        }
+        self.previous = at;
+        self.last = now;
+        self.samples >= 3 && self.meters >= 0.6
+    }
+}
+fn check_movement(g: &mut Guard, now: Instant, call: usize) {
+    let Some(check) = g.movement_check.as_mut() else { return };
+    if now.saturating_duration_since(check.last) < Duration::from_millis(180) { return; }
+    let p = g.ped;
+    let on_foot = vehicle(p).is_none() && !boarding(p)
+        && natives::has(natives::IS_PED_ON_FOOT) && native!(natives::IS_PED_ON_FOOT, p);
+    let gait = (natives::has(natives::IS_PED_WALKING) && native!(natives::IS_PED_WALKING, p))
+        || (natives::has(natives::IS_PED_RUNNING) && native!(natives::IS_PED_RUNNING, p))
+        || (natives::has(natives::IS_PED_SPRINTING) && native!(natives::IS_PED_SPRINTING, p));
+    let lying = natives::has(natives::IS_PED_LYING_DOWN)
+        .then(|| -> bool { native!(natives::IS_PED_LYING_DOWN, p) });
+    let grounded = (natives::has(natives::IS_PED_IN_WRITHE) && native!(natives::IS_PED_IN_WRITHE, p))
+        || (natives::has(natives::IS_PED_RAGDOLL) && native!(natives::IS_PED_RAGDOLL, p))
+        || (natives::has(natives::IS_PED_GETTING_UP) && native!(natives::IS_PED_GETTING_UP, p))
+        || (natives::has(natives::IS_PED_USING_SCENARIO_HASH)
+            && native!(natives::IS_PED_USING_SCENARIO_HASH, p, PRONE));
+    let confirmed = check.observe(now, coords(p), on_foot && gait && lying == Some(false) && !grounded);
+    let elapsed = now.saturating_duration_since(check.start);
+    if confirmed || elapsed >= Duration::from_secs(15) {
+        tracing::info!(guard=CALLS[call],patient=?p,confirmed,meters=check.meters,
+            samples=check.samples,seconds=elapsed.as_secs_f32(),on_foot,gait,?lying,
+            grounded,hold=g.stay,"VSS post-revive movement");
+        g.movement_check = None;
+    }
+}
+#[test]
+fn movement_requires_sustained_horizontal_travel_on_foot() {
+    let t = Instant::now();
+    let mut check = MovementCheck::new(t, Vec3::default());
+    let mut sample = |i, x, z, gait| check.observe(t + Duration::from_millis(i), Vec3::new(x, 0., z), gait);
+    assert!(!sample(200, 0., 1., true));
+    assert!(!sample(400, 20., 1., true));
+    assert!(!sample(600, 21., 1., false));
+    assert!(!sample(800, 21.25, 1., true));
+    assert!(!sample(1000, 21.5, 1., true));
+    assert!(sample(1200, 21.75, 1., true));
+}
 fn stand_after_aid(g: &mut Guard, state: Rising, now: Instant) {
     let p = g.ped;
     let scenario = natives::has(natives::IS_PED_USING_SCENARIO_HASH)
@@ -301,6 +369,7 @@ fn stand_after_aid(g: &mut Guard, state: Rising, now: Instant) {
             hold(p);
             block_social(p);
             g.rising = None;
+            g.movement_check = Some(MovementCheck::new(now, coords(p)));
             g.medical = false;
             g.pace = 0;
             g.tasked = None;
@@ -317,6 +386,7 @@ fn stand_after_aid(g: &mut Guard, state: Rising, now: Instant) {
 }
 fn casualty(g: &mut Guard, m: &mut Member) {
     g.rising = None;
+    g.movement_check = None;
     g.medical = true;
     g.target = None;
     g.armed = false;
@@ -543,6 +613,9 @@ impl Guards {
             if raw <= 0 || killed(g.ped) {
                 anchor_patient(g, false);
                 continue;
+            }
+            if raw > FLOOR && m.bleed == 0 && !g.medical {
+                check_movement(g, now, m.call);
             }
             if let Some(state) = g.rising {
                 if raw > FLOOR && m.bleed == 0 {

@@ -11,10 +11,10 @@ pub const GUARDS: [(&str, u64); 8] = [
     ("Close protection", 0x4C526F3BBA2D8444), // s_m_x_privatesecuritybodyguard_00
     ("Executive guard", 0x416BE529F9324D33),  // s_m_x_aa_privatesecurityhigh_00
     ("Female security", 0x1DB6838691F188B1),  // s_f_x_aa_privatesecurityhighend_00
-    ("Corporate A", 0x37E46824DE0001A9), // a_m_m_aa_corporate_formal_mixed_high_00
-    ("Corporate B", 0x05FE32FB3876D61D), // a_f_m_aa_corporate_formal_mixed_high_00
-    ("Hotel A", 0x40C17C1590B37EBE),      // s_m_x_yh_yhotelstaffsecurityexterior_00
-    ("Hotel B", 0xE29F89F31D9CFBDA),      // s_m_x_yh_yhotelstaffsecurityinterior_00
+    ("Private security M", 0xB6652B39F971B7F6), // s_m_x_di_privatesecurity_00
+    ("Private security F", 0x624C16A7FC448480), // s_f_x_di_privatesecurity_00
+    ("Security guard M", 0x0F020235CF8C75C3),   // s_m_x_aa_securityguard_00
+    ("Security guard F", 0x15F5FCD02A72293B),   // s_f_x_aa_securityguard_00
 ];
 
 #[derive(Clone, Copy)]

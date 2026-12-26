@@ -1,5 +1,10 @@
 # Changelog
 
+## Vanguard Security Services V1.0 by Gaikie (security roster and movement update)
+
+- Use six private-security models and two dedicated guard models. Remap corporate and hotel contracts on load. Reject duplicate model selections and retry duplicate appearances when supported.
+- Watch for walking, running or sprinting after orders resume. Log the result without overriding hold or cover orders.
+
 ## Vanguard Security Services V1.0 by Gaikie (revive and input update)
 
 - Open the service app through the smartphone. The old menu key is ignored, including existing INI overrides.

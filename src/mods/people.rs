@@ -415,6 +415,7 @@ struct Guard {
     medical: bool,
     anchored: bool,
     rising: Option<Rising>,
+    movement_check: Option<MovementCheck>,
 
     recovery: RecoveryClock,
     ped: Guid,
@@ -542,6 +543,7 @@ impl Guard {
             medical: false,
             anchored: false,
             rising: None,
+            movement_check: None,
             recovery: RecoveryClock::default(),
             ped,
             target: None,
@@ -825,10 +827,12 @@ fn decode(text: &str) -> Vec<Member> {
                 .and_then(|v| v.parse::<usize>().ok())
                 .filter(|c| *c < CALLS.len() && !used.contains(c))
                 .unwrap_or_else(|| pick_call(&used));
-            // Preserve other contracts when converting the two former venue slots.
+            // Keep each retired model in its original slot regardless of roster order.
             let preferred = match old {
-                0x3282AC605A54387E => GUARDS[4].1,
-                0xF7A6C86F38CFFD2D => GUARDS[5].1,
+                0x3282AC605A54387E | 0x37E46824DE0001A9 => GUARDS[4].1,
+                0xF7A6C86F38CFFD2D | 0x05FE32FB3876D61D => GUARDS[5].1,
+                0x40C17C1590B37EBE => GUARDS[6].1,
+                0xE29F89F31D9CFBDA => GUARDS[7].1,
                 _ => old,
             };
             let model = GUARDS
@@ -1361,7 +1365,7 @@ impl Guards {
         } else {
             offset(me, x, y)
         };
-        let guard = spawn(model, to, heading)?;
+        let guard = self.spawn_security(model, to, heading)?;
         self.enlist(guard, me, tier);
         Ok(guard)
     }
