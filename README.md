@@ -1,6 +1,6 @@
 # Vanguard Security Services (VSS) V1.0 | Windows single-player
 
-**VSS by Gaikie**
+**VSS by Gaikie**  |  [Support me on Ko-fi](https://ko-fi.com/Z8Z11RP8O7)
 
 Hire up to eight guards through your in-game smartphone. Manage seven-day contracts, command your team and coordinate SUV escorts.
 
