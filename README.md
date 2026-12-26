@@ -6,8 +6,6 @@
 
 Hire up to eight guards through your in-game smartphone. Manage seven-day contracts, command your team and coordinate SUV escorts.
 
-VSS is a modified edition of Persistent Bodyguard v1.2.0. See [UPSTREAM.md](UPSTREAM.md) for the original copyright notice and [NOTICE.txt](NOTICE.txt) for third-party licenses.
-
 ## Update manually
 
 1. Close the game. Back up your save and the existing plugins/EliteSecurity folder. Keep **EliteSecurity.ini** for key bindings and **contracts-v1.txt** for existing contracts. Old guard posts are ignored.
