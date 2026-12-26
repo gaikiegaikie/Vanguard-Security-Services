@@ -1,5 +1,11 @@
 # Changelog
 
+## V1.0 R4 recovery update
+
+- The startup banner identifies the edition and revision. The session log identifies security-recovery-4.
+- Keep the downed pose separate from critical engine health. Allow the scenario to exit normally before forcing a reset. Retry a sustained return to lying down once during the movement check.
+- Log health changes and the knockdown threshold. Revive health, damage, bleed time and contract limits remain configurable as before.
+
 ## Vanguard Security Services V1.0 by Gaikie (security roster and movement update)
 
 - Use six private-security models and two dedicated guard models. Remap corporate and hotel contracts on load. Reject duplicate model selections and retry duplicate appearances when supported.

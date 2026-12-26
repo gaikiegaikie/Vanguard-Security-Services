@@ -139,6 +139,6 @@ Modified edition dated 2026-12-23. Distributed under GPL-3.0-only with correspon
 
 ## V1.0 security roster and revive checks
 
-The build marker in EliteSecurity.log is security-movement-3. On the next load, existing corporate and hotel contracts switch to dedicated security models. No contract reset is needed. Each slot uses a different model. VSS retries duplicate appearances when the game reports a usable appearance ID. The game selects faces and clothing, and its appearance ID covers more than the face.
+The build marker in EliteSecurity.log is security-recovery-4. On the next load, existing corporate and hotel contracts switch to dedicated security models. No contract reset is needed. Each slot uses a different model. VSS retries duplicate appearances when the game reports a usable appearance ID. The game selects faces and clothing, and its appearance ID covers more than the face.
 
-After a revive, give a Follow order and walk away on foot. Search the log for VSS post-revive movement and the callsign. A confirmed=true entry requires at least 0.6 m of horizontal movement across three or more consecutive walking, running or sprinting samples. A confirmed=false entry means that movement was unverified within 15 seconds. A guard who stays in cover, holds position or boards a vehicle can also produce that result.
+After a revive, give a Follow order and walk away on foot. Search the log for VSS post-revive movement and the callsign. A confirmed=true entry requires at least 0.6 m of horizontal movement across three or more consecutive walking, running or sprinting samples. A confirmed=false entry means that movement was unverified within 25 seconds. A guard who stays in cover, holds position or boards a vehicle can also produce that result.

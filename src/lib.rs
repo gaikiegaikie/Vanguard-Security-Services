@@ -154,7 +154,7 @@ extern "C" fn script_main() {
     if !session_log::start(){
         (hook.log)(c"VSS: Could not start EliteSecurity.log. Check plugin folder permissions.".as_ptr());
     }
-    tracing::info!(version="V1.0",author="Gaikie",build="security-movement-3",hook=format_args!("{:#08x}",(hook.version)()),"VSS session started");
+    tracing::info!(version="V1.0",author="Gaikie",build="security-recovery-4",hook=format_args!("{:#08x}",(hook.version)()),"VSS session started");
     let base = (hook.game_base)() as usize;
     // SAFETY: ViceHook's answer: the game's mapped image.
     let ready = std::panic::catch_unwind(|| unsafe { mods::start(base) }).unwrap_or(false);

@@ -47,12 +47,17 @@ fn restore_stats(p: Guid, m: Member) {
 impl Member {
     fn pool(&self) -> i32 {
         if self.bleed > 0 {
-            FLOOR
+            // VSS owns the downed pose and bleed timer. Avoid triggering a
+            // second, native injury by leaving the live ped at critical HP.
+            FLOOR + TIERS[self.tier].hp + TIERS[self.tier].armor
         } else {
             self.health + self.armor + FLOOR
         }
     }
     fn split(&self, raw: i32) -> (i32, i32) {
+        if self.bleed > 0 {
+            return (0, 0);
+        }
         let remaining = (raw - FLOOR).max(0);
         let armor = (remaining - self.health).clamp(0, self.armor);
         ((remaining - armor).min(TIERS[self.tier].hp), armor)
@@ -460,8 +465,10 @@ mod contract_tests {
         m.bleed = 41;
         let mut m = decode(&encode(&[m]))[0];
         assert_eq!(m.bleed, 41);
-        assert_eq!(m.pool(), FLOOR);
+        assert_eq!(m.pool(), FLOOR + TIERS[2].hp + TIERS[2].armor);
+        assert_eq!(m.split(m.pool()), (0, 0));
         m.revive(30);
+        assert_eq!(m.pool(), FLOOR + TIERS[2].hp * 30 / 100);
         let m = decode(&encode(&[m]))[0];
         assert_eq!(
             (m.bleed, m.revives, m.health, m.armor),

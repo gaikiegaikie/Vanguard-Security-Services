@@ -193,11 +193,11 @@ fn anchor_patient(g: &mut Guard, enabled: bool) {
         tracing::info!(patient=?p, anchored=on, "VSS patient position");
     }
 }
-fn exit_injury(p: Guid) {
+fn exit_injury(p: Guid, force: bool) {
     if natives::has(natives::DISABLE_PED_INJURED_ON_GROUND_BEHAVIOUR) {
-        let () = native!(natives::DISABLE_PED_INJURED_ON_GROUND_BEHAVIOUR, p, false);
+        let () = native!(natives::DISABLE_PED_INJURED_ON_GROUND_BEHAVIOUR, p, true);
     }
-    if natives::has(natives::REVIVE_INJURED_PED) {
+    if force && natives::has(natives::REVIVE_INJURED_PED) {
         let () = native!(natives::REVIVE_INJURED_PED, p);
     }
     if natives::has(natives::UNBLOCK_PED_GETUP) {
@@ -228,11 +228,11 @@ impl Rising {
         match self {
             Self::Exiting(t) => {
                 let ms = now.saturating_duration_since(t).as_millis();
-                if ms < 350 || (getting_up && ms < 3000) {
+                if ms < 900 || (getting_up && ms < 4000) {
                     RiseStep::Wait
                 } else if prone == Some(false) && !getting_up {
                     RiseStep::Stand
-                } else if ms >= 1400 {
+                } else if ms >= 2500 {
                     RiseStep::Force
                 } else {
                     RiseStep::Wait
@@ -240,7 +240,7 @@ impl Rising {
             }
             Self::Standing(t) | Self::Reset(t) => {
                 let ms = now.saturating_duration_since(t).as_millis();
-                if ms < 650 || (getting_up && ms < 3000) {
+                if ms < 1500 || (getting_up && ms < 3500) {
                     RiseStep::Wait
                 } else if prone == Some(false) && !getting_up {
                     RiseStep::Resume
@@ -263,10 +263,19 @@ struct MovementCheck {
     previous: Vec3,
     meters: f32,
     samples: u32,
+    lying_since: Option<Instant>,
+    reported: bool,
 }
 impl MovementCheck {
     fn new(now: Instant, at: Vec3) -> Self {
-        Self { start: now, last: now, previous: at, meters: 0., samples: 0 }
+        Self { start: now, last: now, previous: at, meters: 0., samples: 0, lying_since: None, reported: false }
+    }
+    fn relapse(&mut self, now: Instant, still_down: bool) -> bool {
+        if !still_down {
+            self.lying_since = None;
+            return false;
+        }
+        now.saturating_duration_since(*self.lying_since.get_or_insert(now)) >= Duration::from_secs(2)
     }
     fn observe(&mut self, now: Instant, at: Vec3, walking: bool) -> bool {
         let elapsed = now.saturating_duration_since(self.last).as_secs_f32();
@@ -305,12 +314,40 @@ fn check_movement(g: &mut Guard, now: Instant, call: usize) {
             && native!(natives::IS_PED_USING_SCENARIO_HASH, p, PRONE));
     let confirmed = check.observe(now, coords(p), on_foot && gait && lying == Some(false) && !grounded);
     let elapsed = now.saturating_duration_since(check.start);
-    if confirmed || elapsed >= Duration::from_secs(15) {
+    let stuck = lying == Some(true) && vehicle(p).is_none() && !boarding(p)
+        && !(natives::has(natives::IS_PED_GETTING_UP) && native!(natives::IS_PED_GETTING_UP, p))
+        && !(natives::has(natives::IS_PED_RAGDOLL) && native!(natives::IS_PED_RAGDOLL, p));
+    if check.relapse(now, stuck) && !g.retried_rise {
+        tracing::warn!(guard=CALLS[call],patient=?p,"VSS persistent lying after revive, retrying once");
+        g.retried_rise = true;
+        g.movement_check = None;
+        g.medical = true;
+        g.rising = Some(Rising::Exiting(now));
+        let () = native!(natives::CLEAR_PED_TASKS, p, false, false);
+        return;
+    }
+    let timeout = elapsed >= Duration::from_secs(25);
+    if !check.reported && (confirmed || timeout) {
         tracing::info!(guard=CALLS[call],patient=?p,confirmed,meters=check.meters,
             samples=check.samples,seconds=elapsed.as_secs_f32(),on_foot,gait,?lying,
             grounded,hold=g.stay,"VSS post-revive movement");
+        check.reported = true;
+    }
+    // A guard can walk briefly and then collapse again.
+    if timeout {
         g.movement_check = None;
     }
+}
+#[test]
+fn transient_fall_does_not_retry_recovery() {
+    let t = Instant::now();
+    let mut c = MovementCheck::new(t, Vec3::default());
+    let sec = Duration::from_secs;
+    assert!(!c.relapse(t, true));
+    assert!(!c.relapse(t + sec(1), false));
+    assert!(!c.relapse(t + sec(3), true));
+    assert!(!c.relapse(t + sec(4), true));
+    assert!(c.relapse(t + sec(5), true));
 }
 #[test]
 fn movement_requires_sustained_horizontal_travel_on_foot() {
@@ -344,7 +381,7 @@ fn stand_after_aid(g: &mut Guard, state: Rising, now: Instant) {
         RiseStep::Stand | RiseStep::Force => {
             if action == RiseStep::Force {
                 let hp: i32 = native!(natives::GET_ENTITY_HEALTH, p);
-                exit_injury(p);
+                exit_injury(p, true);
                 let () = native!(natives::CLEAR_PED_TASKS_IMMEDIATELY, p, false, false);
                 // Re-seat the same live ped at its own position only after a failed reset.
                 if matches!(state, Rising::Reset(_)) && vehicle(p).is_none() {
@@ -387,6 +424,7 @@ fn stand_after_aid(g: &mut Guard, state: Rising, now: Instant) {
 fn casualty(g: &mut Guard, m: &mut Member) {
     g.rising = None;
     g.movement_check = None;
+    g.retried_rise = false;
     g.medical = true;
     g.target = None;
     g.armed = false;
@@ -403,7 +441,7 @@ fn casualty(g: &mut Guard, m: &mut Member) {
         let () = native!(natives::DISABLE_PED_INJURED_ON_GROUND_BEHAVIOUR, p, true);
     }
     hold(p);
-    set_pool(p, FLOOR, m.tier);
+    set_pool(p, m.pool(), m.tier);
     anchor_patient(g, true);
     pose(p, PRONE, -1);
     tracing::info!(guard=CALLS[m.call],patient=?p,bleed=m.bleed,"VSS casualty");
@@ -502,7 +540,13 @@ impl Guards {
     pub(super) fn stop_medical(&mut self) {
         self.ops.rescue = None;
         cancel_aid(&mut self.ops);
-        for g in self.list.iter_mut().filter(|g| g.medical && exists(g.ped)) {
+        for g in self.list.iter_mut().filter(|g| exists(g.ped)) {
+            if !g.medical {
+                if natives::has(natives::DISABLE_PED_INJURED_ON_GROUND_BEHAVIOUR) {
+                    let () = native!(natives::DISABLE_PED_INJURED_ON_GROUND_BEHAVIOUR, g.ped, false);
+                }
+                continue;
+            }
             anchor_patient(g, false);
             if natives::has(natives::DISABLE_PED_INJURED_ON_GROUND_BEHAVIOUR) {
                 let () = native!(natives::DISABLE_PED_INJURED_ON_GROUND_BEHAVIOUR, g.ped, false);
@@ -626,6 +670,8 @@ impl Guards {
                 g.medical = false;
             }
             if !g.medical && (m.bleed > 0 || raw <= FLOOR) {
+                tracing::info!(guard=CALLS[m.call],patient=?g.ped,raw,floor=FLOOR,bleed=m.bleed,
+                    saved_hp=m.health,revives=m.revives,"VSS casualty threshold");
                 if m.revives < cfg.limit {
                     if m.bleed == 0 {
                         m.bleed = cfg.bleed
@@ -860,9 +906,13 @@ impl Guards {
                     anchor_patient(g, false);
                 }
                 let () = native!(natives::SET_PED_KEEP_TASK, p, false);
-                let () = native!(natives::CLEAR_PED_TASKS_IMMEDIATELY, p, false, false);
-                exit_injury(p);
+                // Give the scenario its exit animation. A forced reset is
+                // reserved for a failed transition in stand_after_aid.
                 restore_stats(p, *m);
+                exit_injury(p, false);
+                let () = native!(natives::CLEAR_PED_TASKS, p, false, false);
+                let applied: i32 = native!(natives::GET_ENTITY_HEALTH, p);
+                tracing::info!(guard=CALLS[m.call],patient=?p,applied,expected=m.pool(),"VSS revive health");
                 let () = native!(natives::SET_ENTITY_INVINCIBLE, p, cfg.godmode);
                 if let Some(g) = self.list.iter_mut().find(|g| g.ped == p) {
                     g.rising = Some(Rising::Exiting(now));
@@ -883,10 +933,13 @@ fn patient_can_finish_getting_up_before_resuming() {
     let step = Rising::Exiting(t);
     let ms = Duration::from_millis;
     assert_eq!(step.step(t + ms(100), Some(false), false), RiseStep::Wait);
+    assert_eq!(step.step(t + ms(400), Some(false), false), RiseStep::Wait);
+    assert_eq!(step.step(t + ms(1700), Some(true), false), RiseStep::Wait);
+    assert_eq!(Rising::Standing(t).step(t + ms(700), Some(false), false), RiseStep::Wait);
     assert_eq!(step.step(t + ms(1500), Some(false), true), RiseStep::Wait);
     assert_eq!(step.step(t + ms(1800), Some(false), false), RiseStep::Stand);
     assert_eq!(
-        Rising::Standing(t).step(t + ms(650), Some(false), false),
+        Rising::Standing(t).step(t + ms(1500), Some(false), false),
         RiseStep::Resume
     );
 }
@@ -896,12 +949,12 @@ fn prone_or_unknown_pose_has_bounded_exit() {
     let step = Rising::Exiting(t);
     for state in [Some(true), None] {
         assert_eq!(
-            step.step(t + Duration::from_secs(2), state, false),
+            step.step(t + Duration::from_secs(3), state, false),
             RiseStep::Force
         );
     }
     assert_eq!(
-        step.step(t + Duration::from_secs(3), Some(true), true),
+        step.step(t + Duration::from_secs(4), Some(true), true),
         RiseStep::Force
     );
 }

@@ -416,6 +416,7 @@ struct Guard {
     anchored: bool,
     rising: Option<Rising>,
     movement_check: Option<MovementCheck>,
+    retried_rise: bool,
 
     recovery: RecoveryClock,
     ped: Guid,
@@ -544,6 +545,7 @@ impl Guard {
             anchored: false,
             rising: None,
             movement_check: None,
+            retried_rise: false,
             recovery: RecoveryClock::default(),
             ped,
             target: None,
@@ -1774,8 +1776,11 @@ impl Guards {
         }
         ops.health = fresh;
         let known = natives::has(natives::IS_ENTITY_LAST_DAMAGED_BY_ENTITY);
-        for &(victim, _, _) in &hits {
+        for &(victim, before, after) in &hits {
             if team.contains(&victim) {
+                if self.list.iter().any(|g| g.ped == victim && !g.medical) {
+                    tracing::info!(patient=?victim,before,after,"VSS guard health drop");
+                }
                 ops.last_impact = Some(now)
             }
         }
