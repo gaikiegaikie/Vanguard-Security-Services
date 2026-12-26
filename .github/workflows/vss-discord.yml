@@ -75,10 +75,47 @@ jobs:
           if not sources:
               raise RuntimeError('No verified release found')
           current, name, link = max(sources, key=lambda item:key(item[0]))
-          downloads = '  \n'.join('[Download on '+label+']('+url+')' for v,label,url in sources if key(v)==key(current))
-          mirrors = '[GTA6Modding](' + mirror + ')'
-          if not any(label == 'GTA6-Mods.fr' and key(v)==key(current) for v,label,url in sources):
-              mirrors = '[GTA6-Mods.fr](' + page + ') | ' + mirrors
+
+          raw = 'https://raw.githubusercontent.com/gaikiegaikie/Vanguard-Security-Services/main/'
+          try:
+              changes = subprocess.check_output(['gh','api','-H','Accept: application/vnd.github.raw+json',
+                  'repos/gaikiegaikie/Vanguard-Security-Services/contents/CHANGELOG.md']).decode('utf-8-sig')
+          except subprocess.CalledProcessError:
+              changes = ''
+              print('::warning::Cannot read CHANGELOG.md')
+
+          def notes_for(version, changes, release):
+              sections = re.split(r'(?m)^##[ \t]+', changes)[1:]
+              for section in sections:
+                  header, _, body = section.partition('\n')
+                  match = re.match(r'\[?[vV]?(\d+(?:\.\d+)+)(?=\]|\s|$)', header)
+                  if match and key(match[1]) == key(version) and body.strip():
+                      return body.strip()
+              if release and re.fullmatch(r'[vV]?\d+(?:\.\d+)+',release['tag_name']) and key(release['tag_name'].lstrip('vV')) == key(version):
+                  return (release.get('body') or '').strip()
+              return ''
+
+          notes = notes_for(current, changes, release)
+          if not notes:
+              print('::warning::No matching changelog or release notes yet')
+              notes = 'Release notes are pending. [Check the update page]('+link+')'
+          notes = re.sub(r'(?m)^[-*] ', '\u2022 ', notes)
+          notes = re.sub(r'(?m)^#{1,6} (.+)$', r'**\1**', notes)
+          if len(notes.encode('utf-16-le')) > 3300:
+              notes = notes[:770].rsplit(' ',1)[0]+'...\n[Read the full notes]('+github+'/blob/main/CHANGELOG.md)'
+          downloads = '   \u00b7   '.join('['+label+']('+url+')' for v,label,url in sources if key(v)==key(current))
+          mirrors = ['[GTA6Modding]('+mirror+')']
+          if not any(label=='GTA6-Mods.fr' and key(v)==key(current) for v,label,url in sources):
+              mirrors.append('[GTA6-Mods.fr]('+page+')')
+          payload = {'allowed_mentions': {'parse': []}, 'embeds': [{
+              'title': 'Vanguard Security Services  \u00b7  V'+current,
+              'url': link, 'color': 0xE9AD3C,
+              'description': '**'+('First public release' if key(current)==key('1.0') else "What\u2019s new")+'**\n'+notes,
+              'fields': [{'name':'Download V'+current,'value':downloads,'inline':True},
+                         {'name':'Other listings','value':'   \u00b7   '.join(mirrors),'inline':True}],
+              'image': {'url':raw+'data/PersistentBodyguards/ui/vss.png'},
+              'footer': {'text':'GAIKIE MODS   /   GTA VI   /   Single-player','icon_url':raw+'art/vss-shield.png'}
+          }]}
           print('Verified versions:', sources)
           if os.getenv('PREVIEW') == 'true':
               raise SystemExit(0)
@@ -100,11 +137,6 @@ jobs:
           webhook = os.environ['WEBHOOK'].strip()
           if not re.fullmatch(r'https://discord\.com/api/webhooks/\d+/[\w.-]+', webhook):
               raise ValueError('Set DISCORD_WEBHOOK to the channel webhook URL in repository secrets.')
-          payload = {'allowed_mentions': {'parse': []}, 'embeds': [{
-              'title': 'VSS | Vanguard Security Services V' + current,
-              'url': link, 'color': 3078554,
-              'description': downloads + '\n\nMirror listings (versions may differ)\n' + mirrors
-          }]}
           req = Request(webhook+'?wait=true', data=json.dumps(payload).encode(),
                         headers={'Content-Type':'application/json','User-Agent':'VSS-Release-Monitor/1.0'})
           with urlopen(req, timeout=30) as response:
