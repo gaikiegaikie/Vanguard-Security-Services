@@ -1,0 +1,108 @@
+name: VSS Discord updates
+on:
+  release:
+    types: [published]
+  schedule:
+    - cron: '7,37 * * * *'
+  workflow_dispatch:
+    inputs:
+      preview:
+        description: Check version without posting
+        type: boolean
+        default: true
+permissions:
+  contents: write
+concurrency:
+  group: vss-discord
+  cancel-in-progress: false
+jobs:
+  monitor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check VSS version and announce new releases
+        env:
+          WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
+          GH_TOKEN: ${{ github.token }}
+          PREVIEW: ${{ inputs.preview }}
+        shell: python
+        run: |
+          import os, re, json, subprocess
+          from urllib.request import Request, urlopen
+
+          page = 'https://gta6-mods.fr/en/vss-vanguard-security-services/'
+          def extract(html):
+              found = re.findall(r'>\s*Version\s*</div>\s*</div>\s*<div[^>]*\bversion1\b[^>]*>\s*<div[^>]*>\s*[vV]?(\d+(?:\.\d+){1,5})\s*</div>', html)
+              if len(set(found)) != 1:
+                  raise ValueError('Cannot verify VSS version. Check page markup or version format.')
+              return found[0]
+
+
+          def key(v):
+              return tuple(map(int, v.split('.'))) + (0,) * (5 - v.count('.'))
+
+          def newer(current, previous):
+              return key(current) > key(previous)
+
+          mirror = 'https://gta6modding.net/en/mods/vss-vanguard-security-services-bodyguard-standalone-mod'
+          github = 'https://github.com/gaikiegaikie/Vanguard-Security-Services'
+          sources = []
+          if os.environ['GITHUB_EVENT_NAME'] == 'release':
+              with open(os.environ['GITHUB_EVENT_PATH']) as f:
+                  release = json.load(f)['release']
+              if release['prerelease'] or release['draft']:
+                  raise SystemExit(0)
+          else:
+              try:
+                  release = json.loads(subprocess.check_output([
+                      'gh','api','repos/gaikiegaikie/Vanguard-Security-Services/releases/latest']))
+              except subprocess.CalledProcessError:
+                  print('::warning::GitHub release unavailable')
+                  release = None
+          if release:
+              tag = release['tag_name']
+              if re.fullmatch(r'[vV]?\d+(?:\.\d+){1,5}', tag):
+                  sources.append((tag.lstrip('vV'), 'GitHub', github+'/releases/tag/'+tag))
+              else:
+                  print('::warning::Expected a release tag like V1.1 or v1.2.0')
+          try:
+              with urlopen(Request(page, headers={'User-Agent':'VSS-Release-Monitor/1.0'}), timeout=30) as response:
+                  sources.append((extract(response.read().decode('utf-8')), 'GTA6-Mods.fr', page))
+          except (OSError, ValueError) as error:
+              print('::warning::GTA6-Mods.fr check failed:', type(error).__name__)
+          if not sources:
+              raise RuntimeError('No verified release found')
+          current, name, link = max(sources, key=lambda item:key(item[0]))
+          downloads = '  \n'.join('[Download on '+label+']('+url+')' for v,label,url in sources if key(v)==key(current))
+          print('Verified versions:', sources)
+          if os.getenv('PREVIEW') == 'true':
+              raise SystemExit(0)
+          if not os.getenv('WEBHOOK'):
+              print('::warning::Set the DISCORD_WEBHOOK repository secret to enable announcements.')
+              raise SystemExit(0)
+
+          # Store the last successful announcement in a dedicated Git ref.
+          repo = 'repos/' + os.environ['GITHUB_REPOSITORY'] + '/git/'
+          def api(path, *args):
+              return json.loads(subprocess.check_output(['gh','api',repo+path,*args]))
+          prefix = 'tags/vss-discord-sent-'
+          refs = api('matching-refs/' + prefix)
+          previous = ['1.0'] + [r['ref'].split(prefix)[1] for r in refs
+                               if re.fullmatch(r'refs/' + prefix + r'\d+(?:\.\d+){1,5}', r['ref'])]
+          if not all(newer(current, v) for v in previous):
+              print('No newer release.')
+              raise SystemExit(0)
+          webhook = os.environ['WEBHOOK'].strip()
+          if not re.fullmatch(r'https://discord\.com/api/webhooks/\d+/[\w.-]+', webhook):
+              raise ValueError('Set DISCORD_WEBHOOK to the channel webhook URL in repository secrets.')
+          payload = {'allowed_mentions': {'parse': []}, 'embeds': [{
+              'title': 'VSS | Vanguard Security Services V' + current,
+              'url': link, 'color': 3078554,
+              'description': downloads + '\n\n[Also on GTA6Modding](' + mirror + ') - mirror may lag behind.'
+          }]}
+          req = Request(webhook+'?wait=true', data=json.dumps(payload).encode(),
+                        headers={'Content-Type':'application/json','User-Agent':'VSS-Release-Monitor/1.0'})
+          with urlopen(req, timeout=30) as response:
+              if not json.load(response).get('id'):
+                  raise RuntimeError('Discord did not confirm the post.')
+          api('refs','-f','ref=refs/'+prefix+current,'-f','sha='+os.environ['GITHUB_SHA'])
