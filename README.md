@@ -2,7 +2,7 @@
 
 **VSS by Gaikie**
 
-[![Support me on Ko-fi](art/support-me.svg)](https://ko-fi.com/gkmultimedia)
+<a href="https://ko-fi.com/gkmultimedia"><img src="art/support-me.svg" alt="Support me on Ko-fi" align="middle"></a>&nbsp;&nbsp; <strong>I take custom mod commissions.</strong>
 
 Hire up to eight guards through your in-game smartphone. Manage seven-day contracts, command your team and coordinate SUV escorts.
 
